@@ -13,3 +13,15 @@ dependencies = [
     "tqdm>=4.70.1",
     "transformers==4.52.4",
 ]
+
+[project.scripts]
+inspect-trajectory = "scripts.inspect_trajectory:main"
+
+[build-system]
+requires = ["uv_build>=0.13.10,<0.14.0"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = "scripts"
+module-root = ""
+namespace = true

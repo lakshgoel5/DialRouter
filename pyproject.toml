@@ -1,0 +1,15 @@
+[project]
+name = "dial-router"
+version = "0.1.0"
+requires-python = ">=3.10"
+dependencies = [
+    "flagembedding==1.3.5",
+    "loguru>=0.8.0",
+    "numpy>=2.2.6",
+    "openai>=3.63.0",
+    "pandas>=2.3.3",
+    "tiktoken>=0.14.0",
+    "torch==2.7.0",
+    "tqdm>=4.70.1",
+    "transformers==4.52.4",
+]

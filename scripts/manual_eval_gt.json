@@ -1,0 +1,510 @@
+[
+  {
+    "seed": 101,
+    "case_id": 595,
+    "path": "1__1__0",
+    "num_turns": 3,
+    "gt_checklist": [
+      1,
+      0.5,
+      0,
+      0,
+      0
+    ],
+    "gt_done": 0,
+    "orig_judge_checklist": [
+      0,
+      0,
+      0,
+      0,
+      1
+    ],
+    "orig_judge_done": 0
+  },
+  {
+    "seed": 102,
+    "case_id": 151,
+    "path": "2__0__2__2",
+    "num_turns": 4,
+    "gt_checklist": [
+      1,
+      1,
+      0.5,
+      1,
+      1,
+      1
+    ],
+    "gt_done": 1,
+    "orig_judge_checklist": [
+      1,
+      1,
+      0,
+      1,
+      1,
+      1
+    ],
+    "orig_judge_done": 1
+  },
+  {
+    "seed": 103,
+    "case_id": 731,
+    "path": "0__0__2__2__2__1__2",
+    "num_turns": 7,
+    "gt_checklist": [
+      1,
+      1,
+      0.5,
+      1,
+      0
+    ],
+    "gt_done": 1,
+    "orig_judge_checklist": [
+      1,
+      1,
+      1,
+      1,
+      1
+    ],
+    "orig_judge_done": 1
+  },
+  {
+    "seed": 104,
+    "case_id": 20,
+    "path": "1__2__1__0__1__1__0",
+    "num_turns": 7,
+    "gt_checklist": [
+      1,
+      1,
+      1,
+      0,
+      0,
+      0.5,
+      1,
+      1
+    ],
+    "gt_done": 0,
+    "orig_judge_checklist": [
+      1,
+      1,
+      1,
+      0,
+      0,
+      0.5,
+      1,
+      1
+    ],
+    "orig_judge_done": 0
+  },
+  {
+    "seed": 105,
+    "case_id": 605,
+    "path": "0__2__0__2",
+    "num_turns": 4,
+    "gt_checklist": [
+      1,
+      1,
+      1,
+      1,
+      1,
+      0.5,
+      1,
+      1
+    ],
+    "gt_done": 1,
+    "orig_judge_checklist": [
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1
+    ],
+    "orig_judge_done": 1
+  },
+  {
+    "seed": 106,
+    "case_id": 727,
+    "path": "0__1__0__0",
+    "num_turns": 4,
+    "gt_checklist": [
+      1,
+      1,
+      0.5,
+      1,
+      1,
+      1,
+      1
+    ],
+    "gt_done": 1,
+    "orig_judge_checklist": [
+      1,
+      1,
+      0.5,
+      1,
+      0.5,
+      1,
+      1
+    ],
+    "orig_judge_done": 1
+  },
+  {
+    "seed": 107,
+    "case_id": 252,
+    "path": "2__2__0",
+    "num_turns": 3,
+    "gt_checklist": [
+      1,
+      1,
+      0.5,
+      1,
+      0,
+      0,
+      1,
+      1
+    ],
+    "gt_done": 0,
+    "orig_judge_checklist": [
+      1,
+      1,
+      0,
+      1,
+      0,
+      0,
+      1,
+      1
+    ],
+    "orig_judge_done": 0
+  },
+  {
+    "seed": 108,
+    "case_id": 133,
+    "path": "2__0__2__1__2__2",
+    "num_turns": 6,
+    "gt_checklist": [
+      0,
+      0.5,
+      1,
+      1,
+      1,
+      1
+    ],
+    "gt_done": 1,
+    "orig_judge_checklist": [
+      0,
+      1,
+      1,
+      1,
+      1,
+      1
+    ],
+    "orig_judge_done": 1
+  },
+  {
+    "seed": 109,
+    "case_id": 286,
+    "path": "1__0__2__1",
+    "num_turns": 4,
+    "gt_checklist": [
+      1,
+      0.5,
+      1,
+      1,
+      0.5,
+      1,
+      0.5
+    ],
+    "gt_done": 1,
+    "orig_judge_checklist": [
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1
+    ],
+    "orig_judge_done": 1
+  },
+  {
+    "seed": 110,
+    "case_id": 397,
+    "path": "2__0__1__1",
+    "num_turns": 4,
+    "gt_checklist": [
+      1,
+      0.5,
+      0.5,
+      1,
+      1,
+      1
+    ],
+    "gt_done": 1,
+    "orig_judge_checklist": [
+      1,
+      1,
+      0,
+      1,
+      1,
+      1
+    ],
+    "orig_judge_done": 1
+  },
+  {
+    "seed": 111,
+    "case_id": 217,
+    "path": "2__1__0__2",
+    "num_turns": 4,
+    "gt_checklist": [
+      0.5,
+      0.5,
+      1,
+      1,
+      1,
+      0.5
+    ],
+    "gt_done": 1,
+    "orig_judge_checklist": [
+      1,
+      1,
+      1,
+      1,
+      1,
+      1
+    ],
+    "orig_judge_done": 1
+  },
+  {
+    "seed": 112,
+    "case_id": 492,
+    "path": "1__0__2__1",
+    "num_turns": 4,
+    "gt_checklist": [
+      0.5,
+      1,
+      1,
+      0.5,
+      1,
+      0
+    ],
+    "gt_done": 1,
+    "orig_judge_checklist": [
+      1,
+      1,
+      1,
+      1,
+      0,
+      0
+    ],
+    "orig_judge_done": 1
+  },
+  {
+    "seed": 113,
+    "case_id": 31,
+    "path": "0__2__2__2",
+    "num_turns": 4,
+    "gt_checklist": [
+      0.5,
+      0.5,
+      1,
+      0,
+      1,
+      1
+    ],
+    "gt_done": 0,
+    "orig_judge_checklist": [
+      0,
+      0,
+      1,
+      0,
+      1,
+      1
+    ],
+    "orig_judge_done": 0
+  },
+  {
+    "seed": 114,
+    "case_id": 246,
+    "path": "2__2__1__0__0",
+    "num_turns": 5,
+    "gt_checklist": [
+      0,
+      0.5,
+      1,
+      1,
+      0.5,
+      1,
+      1
+    ],
+    "gt_done": 1,
+    "orig_judge_checklist": [
+      0,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1
+    ],
+    "orig_judge_done": 1
+  },
+  {
+    "seed": 115,
+    "case_id": 290,
+    "path": "1__0__1__0",
+    "num_turns": 4,
+    "gt_checklist": [
+      1,
+      0,
+      0,
+      0,
+      1,
+      1
+    ],
+    "gt_done": 1,
+    "orig_judge_checklist": [
+      1,
+      0,
+      0,
+      0,
+      1,
+      1
+    ],
+    "orig_judge_done": 1
+  },
+  {
+    "seed": 116,
+    "case_id": 614,
+    "path": "0__0__2__0",
+    "num_turns": 4,
+    "gt_checklist": [
+      1,
+      1,
+      0.5,
+      0,
+      0,
+      1,
+      1,
+      0.5
+    ],
+    "gt_done": 0,
+    "orig_judge_checklist": [
+      1,
+      1,
+      1,
+      0,
+      0,
+      1,
+      1,
+      1
+    ],
+    "orig_judge_done": 0
+  },
+  {
+    "seed": 117,
+    "case_id": 245,
+    "path": "0__2__2__0__2",
+    "num_turns": 5,
+    "gt_checklist": [
+      1,
+      1,
+      0,
+      1,
+      1,
+      1,
+      1
+    ],
+    "gt_done": 1,
+    "orig_judge_checklist": [
+      1,
+      1,
+      0,
+      1,
+      1,
+      1,
+      1
+    ],
+    "orig_judge_done": 1
+  },
+  {
+    "seed": 118,
+    "case_id": 728,
+    "path": "1__1",
+    "num_turns": 2,
+    "gt_checklist": [
+      0.5,
+      0.5,
+      1,
+      0,
+      0.5,
+      1,
+      0.5
+    ],
+    "gt_done": 0,
+    "orig_judge_checklist": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      0
+    ],
+    "orig_judge_done": 0
+  },
+  {
+    "seed": 119,
+    "case_id": 292,
+    "path": "1__0__0__0__0",
+    "num_turns": 5,
+    "gt_checklist": [
+      1,
+      0,
+      0.5,
+      0,
+      1,
+      0
+    ],
+    "gt_done": 0,
+    "orig_judge_checklist": [
+      1,
+      0,
+      1,
+      0,
+      0,
+      0
+    ],
+    "orig_judge_done": 0
+  },
+  {
+    "seed": 120,
+    "case_id": 527,
+    "path": "0__1__0__1__1__2",
+    "num_turns": 6,
+    "gt_checklist": [
+      1,
+      0.5,
+      0.5,
+      0,
+      0.5,
+      1,
+      0,
+      1,
+      1
+    ],
+    "gt_done": 1,
+    "orig_judge_checklist": [
+      1,
+      1,
+      1,
+      0,
+      1,
+      1,
+      0,
+      1,
+      1
+    ],
+    "orig_judge_done": 1
+  }
+]

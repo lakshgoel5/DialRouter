@@ -12,6 +12,11 @@ Examples:
     uv run inspect-trajectory --mode drop
     uv run inspect-trajectory --mode collapse
 
+    # Inspect trajectories scored by a rejudge output file (side-by-side with original judge & GT)
+    uv run inspect-trajectory --rejudge-file results/rejudge_qwen4_35b_think_low_json.json
+    uv run inspect-trajectory --rejudge-file results/rejudge_qwen4_35b_think_low_json.json --case-id 595
+    uv run inspect-trajectory --rejudge-file results/rejudge_qwen4_35b_think_low_json.json -i
+
     # Inspect another results folder (e.g. qwen-jddc-full, qwen-meddg-full)
     uv run inspect-trajectory --results-dir results/qwen-meddg-full
 """
@@ -172,6 +177,52 @@ def indent_block(text: str, prefix: str = "    ") -> str:
     return "\n".join(prefix + line for line in text.splitlines())
 
 
+def load_rejudge_data(rejudge_path: str):
+    with open(rejudge_path, "r", encoding="utf-8") as f:
+        data = json.load(f)
+
+    cfg = data.get("config", {})
+    model_name = os.path.basename(str(cfg.get("model", "rejudge")).rstrip("/"))
+    extra = cfg.get("extra_body") or {}
+    if "reasoning_effort" in extra:
+        judge_label = f"{model_name} (effort={extra['reasoning_effort']})"
+    elif extra.get("chat_template_kwargs", {}).get("enable_thinking") is False:
+        judge_label = f"{model_name} (nothink)"
+    else:
+        judge_label = model_name
+
+    # Map case_id -> {node_key: pred_dict} and case_id -> final_node_key
+    preds_by_case: dict[int, dict[str, dict]] = {}
+    final_path_by_case: dict[int, str] = {}
+    for p in data.get("predictions", []):
+        cid = int(p["case_id"])
+        node = p["node"]
+        preds_by_case.setdefault(cid, {})[node] = p
+        if p.get("is_final"):
+            final_path_by_case[cid] = node
+
+    # Fallback if is_final wasn't set
+    for cid, nodes in preds_by_case.items():
+        if cid not in final_path_by_case:
+            final_path_by_case[cid] = max(nodes.keys(), key=lambda k: len(k.split("__")))
+
+    # Load manual GT if available
+    gt_by_case: dict[int, dict] = {}
+    gt_file = cfg.get("gt_file") or os.path.join(SCRIPT_DIR, "manual_eval_gt.json")
+    if gt_file and os.path.exists(gt_file):
+        with open(gt_file, "r", encoding="utf-8") as f:
+            for rec in json.load(f):
+                gt_by_case[int(rec["case_id"])] = rec
+
+    return {
+        "label": judge_label,
+        "results_dir": cfg.get("results_dir"),
+        "preds_by_case": preds_by_case,
+        "final_path_by_case": final_path_by_case,
+        "gt_by_case": gt_by_case,
+    }
+
+
 def display_trajectory(
     case_id: int,
     path_key: str,
@@ -180,9 +231,10 @@ def display_trajectory(
     train: list | None,
     show_siblings: bool,
     style: Style,
+    rejudge_info: dict | None = None,
 ):
     reals = mcts["realizations"]
-    final_sess, final_C, final_done = reals[path_key]
+    final_sess, orig_final_C, orig_final_done = reals[path_key]
     checklist = final_sess.case["checklist"]
     models = path_key.split("__")
     num_turns = len(models)
@@ -194,27 +246,48 @@ def display_trajectory(
     )
     path_kind = "MCTS-selected" if path_key == selected_path else "MCTS branch"
 
-    sep = "=" * 90
-    subsep = "-" * 90
+    rejudge_nodes = (
+        rejudge_info["preds_by_case"].get(case_id, {}) if rejudge_info else None
+    )
+    gt_rec = rejudge_info["gt_by_case"].get(case_id) if rejudge_info else None
+
+    if rejudge_nodes and path_key in rejudge_nodes and rejudge_nodes[path_key]["ok"]:
+        final_C = sum(rejudge_nodes[path_key]["checklist"])
+        final_done = rejudge_nodes[path_key]["done"]
+        judge_banner = f" | Judge: {rejudge_info['label']}"
+        score_str = (
+            f"Final Score: {final_C:g}/{len(checklist)} ({100 * final_C / max(1, len(checklist)):.1f}%) "
+            f"[orig={orig_final_C:g}"
+            + (f", gt={sum(gt_rec['gt_checklist']):g}" if gt_rec else "")
+            + "]"
+        )
+    else:
+        final_C = orig_final_C
+        final_done = orig_final_done
+        judge_banner = ""
+        score_str = f"Final Score: {final_C:g}/{len(checklist)} ({100 * final_C / max(1, len(checklist)):.1f}%)"
+
+    sep = "=" * 96
+    subsep = "-" * 96
 
     print(style.bold(sep))
     print(
         style.bold(
-            f"CASE {case_id} | Path: {path_key} ({path_kind}) | Turns: {num_turns} | "
-            f"Final Score: {final_C}/{len(checklist)} ({100 * final_C / max(1, len(checklist)):.1f}%) | "
-            f"Final done: {final_done}"
+            f"CASE {case_id} | Path: {path_key} ({path_kind}) | Turns: {num_turns}{judge_banner}\n"
+            f"{score_str} | Final done: {final_done}"
         )
     )
     print(style.bold(sep))
 
     print(style.bold("\nCHECKLIST ITEMS:"))
     for idx, item in enumerate(checklist):
-        wrapped = textwrap.fill(item, width=82, subsequent_indent="       ")
+        wrapped = textwrap.fill(item, width=88, subsequent_indent="       ")
         print(f"  [{idx}] {wrapped}")
 
     prev_scores = None
     prev_sum = 0.0
     score_history = []
+    orig_score_history = []
 
     for step in range(num_turns):
         turn_num = step + 1
@@ -226,9 +299,23 @@ def display_trajectory(
         sys_utt = final_sess.history[2 * step + 1][2]
         next_user_utt = final_sess.history[2 * step + 2][2]
 
-        jobj = judge[cur_key]
-        cur_scores = jobj["checklist"]
-        cur_done = jobj["done"]
+        orig_jobj = judge[cur_key]
+        orig_scores = orig_jobj["checklist"]
+        orig_done = orig_jobj["done"]
+        orig_score_history.append(orig_scores)
+
+        has_rejudge = bool(
+            rejudge_nodes and cur_key in rejudge_nodes and rejudge_nodes[cur_key]["ok"]
+        )
+        if has_rejudge:
+            cur_scores = rejudge_nodes[cur_key]["checklist"]
+            cur_done = rejudge_nodes[cur_key]["done"]
+            eval_title = f"REJUDGE ({rejudge_info['label']}) @ Turn {turn_num}"
+        else:
+            cur_scores = orig_scores
+            cur_done = orig_done
+            eval_title = f"JUDGE EVALUATION @ Turn {turn_num}"
+
         cur_sum = sum(cur_scores)
         delta = cur_sum - prev_sum
         score_history.append(cur_scores)
@@ -262,20 +349,57 @@ def display_trajectory(
         if prev_sum >= 2 and cur_sum == 0:
             collapse_warn = style.red("  *** ALL-ZERO COLLAPSE ***")
 
+        orig_hdr = ""
+        if has_rejudge:
+            orig_hdr = f"  [orig={sum(orig_scores):g}, orig_done={orig_done}]"
+            if turn_num == num_turns and gt_rec:
+                orig_hdr = f"  [orig={sum(orig_scores):g}, gt={sum(gt_rec['gt_checklist']):g}, orig_done={orig_done}]"
+
         print(
             style.bold(
-                f"\n  JUDGE EVALUATION @ Turn {turn_num}: "
+                f"\n  {eval_title}: "
                 f"Total = {cur_sum:g}/{len(checklist)} (Δ = {delta_str}), "
-                f"done = {cur_done}{collapse_warn}"
+                f"done = {cur_done}{orig_hdr}{collapse_warn}"
             )
         )
 
+        is_final_turn = turn_num == num_turns
         for idx, (item, sc) in enumerate(zip(checklist, cur_scores)):
             p_sc = prev_scores[idx] if prev_scores is not None else None
             sc_str = format_score(sc, style)
             ch_str = format_change(p_sc, sc, style)
-            prefix = f"    [{idx}] {sc_str}  {ch_str}  "
-            wrapped_item = textwrap.fill(item, width=84, subsequent_indent=" " * 31)
+
+            cmp_tag = ""
+            extra_indent = 0
+            if has_rejudge:
+                o_sc = orig_scores[idx]
+                if is_final_turn and gt_rec:
+                    g_sc = gt_rec["gt_checklist"][idx]
+                    raw_cmp = f"[orig={o_sc:g} gt={g_sc:g}]"
+                    if sc == g_sc and o_sc != g_sc:
+                        cmp_tag = style.green(raw_cmp.ljust(17)) + " "
+                    elif sc != g_sc:
+                        cmp_tag = style.yellow(raw_cmp.ljust(17)) + " "
+                    else:
+                        cmp_tag = style.dim(raw_cmp.ljust(17)) + " "
+                    extra_indent = 18
+                else:
+                    raw_cmp = f"[orig={o_sc:g}]"
+                    cmp_tag = (
+                        style.cyan(raw_cmp.ljust(11))
+                        if sc != o_sc
+                        else style.dim(raw_cmp.ljust(11))
+                    ) + " "
+                    extra_indent = 12
+
+            prefix = f"    [{idx}] {sc_str}  {ch_str}  {cmp_tag}"
+            col_indent = 31 + extra_indent
+            wrapped_item = textwrap.fill(
+                item,
+                width=col_indent + 72,
+                initial_indent=" " * col_indent,
+                subsequent_indent=" " * col_indent,
+            ).lstrip()
             print(f"{prefix}{wrapped_item}")
 
         if show_siblings:
@@ -292,7 +416,7 @@ def display_trajectory(
                         f"      model={a}: sum={sum(s_cl):4g}, done={s_done}{q_str}, vec={s_cl}{marker}"
                     )
             if sib_lines:
-                print(style.dim("\n  SIBLING MODELS AT THIS STEP:"))
+                print(style.dim("\n  SIBLING MODELS AT THIS STEP (original judge):"))
                 for line in sib_lines:
                     print(line)
 
@@ -306,8 +430,16 @@ def display_trajectory(
     for idx, item in enumerate(checklist):
         traj = " -> ".join(f"{row[idx]:g}" for row in score_history)
         final_s = format_score(score_history[-1][idx], style)
-        short_item = textwrap.shorten(item, width=78, placeholder="...")
-        print(f"  [{idx}] final={final_s} | [{traj}] | {short_item}")
+        short_item = textwrap.shorten(item, width=68, placeholder="...")
+        if rejudge_nodes:
+            orig_traj = " -> ".join(f"{row[idx]:g}" for row in orig_score_history)
+            gt_part = f", gt={gt_rec['gt_checklist'][idx]:g}" if gt_rec else ""
+            print(
+                f"  [{idx}] new={final_s} (orig={orig_score_history[-1][idx]:g}{gt_part}) | "
+                f"new:[{traj}] | orig:[{orig_traj}] | {short_item}"
+            )
+        else:
+            print(f"  [{idx}] final={final_s} | [{traj}] | {short_item}")
     print(style.bold(sep))
 
 
@@ -321,6 +453,12 @@ def main():
         type=str,
         default=default_results,
         help=f"Results directory containing mcts/, judge/, train/ (default: {default_results})",
+    )
+    parser.add_argument(
+        "--rejudge-file",
+        type=str,
+        default=None,
+        help="Optional JSON output file from `rejudge --output ...` to display new judge scores side-by-side with original & GT",
     )
     parser.add_argument(
         "--case-id",
@@ -364,22 +502,59 @@ def main():
 
     use_color = (not args.no_color) and sys.stdout.isatty()
     style = Style(enabled=use_color)
-    case_ids = get_available_case_ids(args.results_dir)
-    if not case_ids:
-        print(
-            f"No .pkl files found in {os.path.join(args.results_dir, 'mcts')}",
-            file=sys.stderr,
-        )
-        sys.exit(1)
+
+    rejudge_info = None
+    results_dir = args.results_dir
+    if args.rejudge_file:
+        rejudge_info = load_rejudge_data(args.rejudge_file)
+        if rejudge_info["results_dir"] and args.results_dir == default_results:
+            results_dir = rejudge_info["results_dir"]
+        case_ids = sorted(rejudge_info["final_path_by_case"].keys())
+        if args.case_id is not None and args.case_id not in rejudge_info["final_path_by_case"]:
+            print(
+                f"Case {args.case_id} not found in {args.rejudge_file}. "
+                f"Available cases: {case_ids}",
+                file=sys.stderr,
+            )
+            sys.exit(1)
+    else:
+        case_ids = get_available_case_ids(results_dir)
+        if not case_ids:
+            print(
+                f"No .pkl files found in {os.path.join(results_dir, 'mcts')}",
+                file=sys.stderr,
+            )
+            sys.exit(1)
+
+    remaining_rejudge = random.sample(case_ids, len(case_ids)) if rejudge_info else []
 
     while True:
-        cid, path_key, mcts, judge, train = find_target_case_and_path(
-            args.results_dir, case_ids, args.mode, args.case_id
-        )
+        if rejudge_info:
+            if args.case_id is not None:
+                cid = args.case_id
+            else:
+                if not remaining_rejudge:
+                    remaining_rejudge = random.sample(case_ids, len(case_ids))
+                cid = remaining_rejudge.pop()
+            path_key = rejudge_info["final_path_by_case"][cid]
+            mcts, judge, train = load_case(results_dir, cid)
+        else:
+            cid, path_key, mcts, judge, train = find_target_case_and_path(
+                results_dir, case_ids, args.mode, args.case_id
+            )
         display_trajectory(
-            cid, path_key, mcts, judge, train, args.show_siblings, style
+            cid,
+            path_key,
+            mcts,
+            judge,
+            train,
+            args.show_siblings,
+            style,
+            rejudge_info=rejudge_info,
         )
-        if not args.interactive or (args.case_id is not None and args.mode == "selected"):
+        if not args.interactive or (
+            args.case_id is not None and (rejudge_info is not None or args.mode == "selected")
+        ):
             break
         try:
             ans = (

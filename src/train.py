@@ -17,6 +17,7 @@ from env import Env
 from utils import *
 from task import create_task
 from model import ConvoRouter
+from config import API, MODEL_LIST, build_eval_config, build_user_extra_body
 
 
 def setup_seed(seed):
@@ -153,14 +154,19 @@ class SearchData(Dataset):
 if __name__ == "__main__":
     args = argparse.ArgumentParser()
     args.add_argument('--seed', type=int, default=42)
-    args.add_argument('--user_type', type=str, default='API_NAME')
-    args.add_argument('--eval_type', type=str, default='API_NAME')
-    args.add_argument('--user_model', type=str, default='user_model')
-    args.add_argument('--eval_model', type=str, default='eval_model')
-    args.add_argument('--system_set', type=str, default='LLM_Pool_Name')
+    args.add_argument('--user_type', type=str, default='user')
+    args.add_argument('--eval_type', type=str, default='judge')
+    args.add_argument('--user_model', type=str, default=None, help='Defaults to --eval_model (reuses judge model per DialRouter paper)')
+    args.add_argument('--eval_model', type=str, default='Qwen/Qwen4-35B-A3B')
+    args.add_argument('--system_set', type=str, default='qwen3', choices=list(MODEL_LIST.keys()))
     args.add_argument("--temperature", type=float, default=0.0)
     args.add_argument('--max_turn', type=int, default=8)
     args.add_argument('--max_new_tokens', type=int, default=512)
+    args.add_argument('--eval_max_tokens', type=int, default=2048)
+    args.add_argument('--eval_reasoning_effort', type=str, default='low', choices=['default', 'off', 'none', 'low', 'high', 'xhigh'])
+    args.add_argument('--eval_json_mode', action=argparse.BooleanOptionalAction, default=True)
+    args.add_argument('--user_max_tokens', type=int, default=2048)
+    args.add_argument('--user_reasoning_effort', type=str, default='low', choices=['default', 'off', 'none', 'low', 'high', 'xhigh'])
     args.add_argument('--task', type=str, default='sharegpt', choices=['meddg', 'jddc', 'sharegpt'])
     args.add_argument('--encoder_path', type=str, default='Qwen/Qwen2.5-0.5B')
     args.add_argument('--learning_rate', type=float, default=1e-5)
@@ -173,7 +179,7 @@ if __name__ == "__main__":
 
     setup_seed(args.seed)
     tid = datetime.now().strftime("%Y%m%d%H%M%S")
-    tid = f'{args.task}-{tid}'
+    tid = f'{args.system_set}-{args.task}-{tid}'
     os.makedirs('results', exist_ok=True)
     os.makedirs(f'results/{tid}/test', exist_ok=True)
     os.makedirs(f'results/{tid}/checkpoints', exist_ok=True)
@@ -181,20 +187,7 @@ if __name__ == "__main__":
     logger.add(f'logs/log-{tid}.log')
 
 
-    API = {
-        "API_NAME": {
-            "base_url": "",
-            "api_key": ""
-        },
-    }
-    model_list = {
-        # Define your own LLM pools here.
-        # Each pool can include multiple API providers and corresponding models.
-        'LLM_Pool_Name': {
-            'type': ['API_NAME1', 'API_NAME2', 'API_NAME3'],
-            'model': ['LLM1', 'LLM2', 'LLM3'],
-        },
-    }
+    pool = MODEL_LIST[args.system_set]
     user_client = OpenAI(
         base_url=API[args.user_type]['base_url'],
         api_key=API[args.user_type]['api_key']
@@ -204,31 +197,41 @@ if __name__ == "__main__":
         api_key=API[args.eval_type]['api_key']
     )
     system_clients = []
-    for api_type in model_list[args.system_set]['type']:
+    for api_type in pool['type']:
         system_clients.append(
             OpenAI(
                 base_url=API[api_type]['base_url'],
                 api_key=API[api_type]['api_key']
             )
         )
-    
+
+    eval_response_format, eval_extra_body = build_eval_config(
+        args.eval_reasoning_effort, args.eval_json_mode
+    )
+    user_model = args.user_model or args.eval_model
+    user_extra_body = build_user_extra_body(args.user_reasoning_effort)
 
     testset = read_json(f'data/{args.task}_test.jsonl')
     testtask = create_task(testset, args.task)
     testenv = Env(
         task=testtask,
         user_client=user_client,
-        user_model=args.user_model,
+        user_model=user_model,
         eval_client=eval_client,
         eval_model=args.eval_model,
         system_clients=system_clients,
-        system_models=model_list[args.system_set]['model'],
+        system_models=pool['model'],
         temperature=args.temperature,
         max_new_tokens=args.max_new_tokens,
         max_turn=args.max_turn,
+        eval_max_tokens=args.eval_max_tokens,
+        eval_response_format=eval_response_format,
+        eval_extra_body=eval_extra_body,
+        system_extra_bodies=pool.get('extra_body'),
+        user_max_tokens=args.user_max_tokens,
+        user_extra_body=user_extra_body,
     )
 
-    
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     tokenizer = AutoTokenizer.from_pretrained(args.encoder_path)
     encoder_model = AutoModelForCausalLM.from_pretrained(
@@ -240,7 +243,7 @@ if __name__ == "__main__":
         encoder=encoder_model,
         tokenizer=tokenizer,
         hidden_dim=encoder_model.config.hidden_size,
-        num_models=len(model_list[args.system_set]['model']),
+        num_models=len(pool['model']),
         max_seq_length=args.max_seq_length,
         device=device
     )

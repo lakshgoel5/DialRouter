@@ -6,7 +6,20 @@ from dialogue import DialogSession
 
 
 class MCTS():
-    def __init__(self, env: Env, num_models, Q_0, cuct, gamma, max_depth=8, enc=None, lambda1=0):
+    def __init__(
+        self,
+        env: Env,
+        num_models,
+        Q_0,
+        cuct,
+        gamma,
+        max_depth=8,
+        enc=None,
+        lambda1=0,
+        input_cost=None,
+        input_cache=None,
+        output_cost=None,
+    ):
         self.env = env
 
         self.Ns: dict = {}
@@ -22,9 +35,9 @@ class MCTS():
         self.enc = enc
 
         # Token prices (USD per 1 million tokens), ordered by candidate LLM: [LLM1, LLM2, ...].
-        self.input_cost = [0.459, 0.28, 1.25]
-        self.input_cache = [0.0918, 0.028, 0.125]
-        self.output_cost = [1.836, 0.42, 10]
+        self.input_cost = input_cost if input_cost is not None else [0.459, 0.28, 1.25]
+        self.input_cache = input_cache if input_cache is not None else [0.0918, 0.028, 0.125]
+        self.output_cost = output_cost if output_cost is not None else [1.836, 0.42, 10]
         self.block_size = 128
 
         # To use cost reward set self.lambda1 = -0.00005
@@ -35,6 +48,8 @@ class MCTS():
         return len(self.enc.encode(text, disallowed_special=()))
     
     def compute_cost(self, state: DialogSession):
+        if self.lambda1 == 0:
+            return 0
         hashable_state = self._to_string_rep(state)
         if hashable_state == '':
             return 0

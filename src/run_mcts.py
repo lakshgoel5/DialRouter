@@ -218,6 +218,7 @@ if __name__ == "__main__":
     args.add_argument('--lambda1', type=float, default=0.0)
     args.add_argument('--run_id', type=str, default=None, help='Optional fixed run ID (enables resume)')
     args.add_argument('--num_workers', type=int, default=1, help='Number of concurrent worker threads in the pool')
+    args.add_argument('--max_cases', type=int, default=None, help='Optional cap on number of cases to run (e.g. 3 for smoke testing)')
     args = args.parse_args()
     logger.info(vars(args))
 
@@ -282,9 +283,11 @@ if __name__ == "__main__":
             user_extra_body=user_extra_body,
         )
 
+    num_cases = min(len(traintask.dataset), args.max_cases) if args.max_cases is not None else len(traintask.dataset)
+
     mcts(
         env_factory=make_env,
-        num_cases=len(traintask.dataset),
+        num_cases=num_cases,
         num_MCTS_sims=args.num_MCTS_sims,
         num_models=len(pool['model']),
         Q_0=args.Q_0,

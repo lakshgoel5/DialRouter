@@ -31,6 +31,8 @@ fi
 : "${VLLM_QWEN4_SIF:?Set APPTAINER_DIR or VLLM_QWEN4_SIF (e.g. via qsub -v ...)}"
 : "${VLLM_CAND_SIF:?Set APPTAINER_DIR or VLLM_CAND_SIF (e.g. via qsub -v ...)}"
 
+HF_CACHE="${HF_HOME:-$HOME/.cache/huggingface}"
+
 # ======================== EXPERIMENT CONFIG ========================
 NUM_WORKERS=48
 TASKS=("jddc" "sharegpt" "meddg")
@@ -156,6 +158,7 @@ start_vllm() {
   fi
   CUDA_VISIBLE_DEVICES="${gpus}" apptainer exec --nv \
     --bind "${MODELS_DIR}:${MODELS_DIR}:ro" \
+    --bind "${HF_CACHE}:/root/.cache/huggingface" \
     --bind "${CACHE_ROOT}:${CACHE_ROOT}" \
     --env HF_HOME=/root/.cache/huggingface \
     --env VLLM_CACHE_ROOT="${CACHE_ROOT}/vllm" \

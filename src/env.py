@@ -19,16 +19,28 @@ def query(
     temperature=0.0,
     response_format=None,
     extra_body=None,
+    retry_on_length=False,
+    max_retries=3,
 ):
-    flag = True
-    while flag:
+    last_err = None
+    trunc_attempts = 0
+    for attempt in range(1, max_retries + 1):
+        cur_temp = temperature
+        cur_max_tokens = max_tokens
+        if trunc_attempts == 1:
+            cur_temp = max(temperature, 0.3)
+            cur_max_tokens = min(max_tokens * 2, 8192)
+        elif trunc_attempts >= 2:
+            cur_temp = max(temperature, 0.6)
+            cur_max_tokens = min(max_tokens * 2, 8192)
+
         try:
             kwargs = dict(
                 model=model,
                 messages=messages,
-                max_tokens=max_tokens,
+                max_tokens=cur_max_tokens,
                 stop=None,
-                temperature=temperature,
+                temperature=cur_temp,
                 top_p=1.0,
                 frequency_penalty=0.0,
                 presence_penalty=0.0,
@@ -39,15 +51,32 @@ def query(
                 kwargs["extra_body"] = extra_body
 
             completions = client.chat.completions.create(**kwargs)
-            content = completions.choices[0].message.content
-            if content is None:
-                raise ValueError("Empty content returned by model (possible thinking truncation)")
-            output = content.strip()
-            flag = False
+            choice = completions.choices[0]
+            content = choice.message.content
+            finish_reason = getattr(choice, "finish_reason", None)
+            if content is None or content.strip() == "":
+                trunc_attempts += 1
+                raise ValueError(
+                    f"[{model}] Empty content returned "
+                    f"(attempt={attempt}/{max_retries}, finish_reason={finish_reason}, "
+                    f"max_tokens={cur_max_tokens}, temp={cur_temp})"
+                )
+            if retry_on_length and finish_reason == "length":
+                trunc_attempts += 1
+                raise ValueError(
+                    f"[{model}] Truncated output (finish_reason='length', "
+                    f"attempt={attempt}/{max_retries}, max_tokens={cur_max_tokens}, temp={cur_temp})"
+                )
+            return content.strip()
         except Exception as e:
+            last_err = e
             logger.error(e)
-            time.sleep(5)
-    return output
+            if attempt < max_retries:
+                time.sleep(5)
+
+    raise RuntimeError(
+        f"[{model}] Query failed after {max_retries} attempts: {last_err}"
+    ) from last_err
 
 
 class Env(object):
@@ -161,6 +190,7 @@ class Env(object):
                 self.state.user_messages,
                 max_tokens=self.user_max_tokens,
                 extra_body=self.user_extra_body,
+                retry_on_length=True,
             )
             self.state.add_single(self.task.user_role, -1, user_response)
             self.conversation_all.append({"turn": self.cur_conver_step, "user": user_response})
@@ -208,12 +238,21 @@ class Env(object):
             state.user_messages,
             max_tokens=self.user_max_tokens,
             extra_body=self.user_extra_body,
+            retry_on_length=True,
         )
         state.add_single(self.task.user_role, -1, user_response)
 
         return state
     
-    def generate_response(self, client, model, messages, max_tokens=None, extra_body=None):
+    def generate_response(
+        self,
+        client,
+        model,
+        messages,
+        max_tokens=None,
+        extra_body=None,
+        retry_on_length=False,
+    ):
         output = query(
             client=client,
             model=model,
@@ -221,6 +260,7 @@ class Env(object):
             max_tokens=self.max_new_tokens if max_tokens is None else max_tokens,
             temperature=self.temperature,
             extra_body=extra_body,
+            retry_on_length=retry_on_length,
         )
         return output
 
@@ -244,15 +284,15 @@ class Env(object):
             raise ValueError(f"Invalid done value: {done!r}")
         return sum(checklist), int(done)
 
-    def _query_and_parse_eval(self, state: DialogSession):
+    def _query_and_parse_eval(self, state: DialogSession, max_retries=3):
         dial = ''
         for turn in state.history:
             dial += '%s: %s ' % (turn[0], turn[-1])
         eval_prompt = self.task.get_eval_prompt(state.case, dial)
         messages = [{"role": "user", "content": eval_prompt}]
         expected_len = len(state.case['checklist'])
-        flag = True
-        while flag:
+        last_err = None
+        for attempt in range(1, max_retries + 1):
             try:
                 output = query(
                     client=self.eval_client,
@@ -262,14 +302,23 @@ class Env(object):
                     temperature=self.temperature,
                     response_format=self.eval_response_format,
                     extra_body=self.eval_extra_body,
+                    retry_on_length=True,
+                    max_retries=max_retries,
                 )
                 reward, done = self._parse_eval_output(output, expected_len)
-                flag = False
+                hashable_state = self._to_string_rep(state)
+                self.judge_outputs[hashable_state] = output
+                return output, reward, done
+            except RuntimeError:
+                raise
             except Exception as e:
-                logger.error(e)
-        hashable_state = self._to_string_rep(state)
-        self.judge_outputs[hashable_state] = output
-        return output, reward, done
+                last_err = e
+                logger.error(f"Eval parse failed (attempt {attempt}/{max_retries}): {e}")
+                if attempt < max_retries:
+                    time.sleep(5)
+        raise RuntimeError(
+            f"Judge evaluation failed after {max_retries} attempts: {last_err}"
+        ) from last_err
 
     def compute_reward(self):
         output, reward, done = self._query_and_parse_eval(self.state)

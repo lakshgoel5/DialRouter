@@ -127,27 +127,31 @@ def mcts(
 
     if num_workers <= 1:
         for case_id in tqdm(pending_ids):
-            _, turns, sr = run_single_case(
-                case_id=case_id,
-                env_factory=env_factory,
-                enc=enc,
-                num_MCTS_sims=num_MCTS_sims,
-                num_models=num_models,
-                Q_0=Q_0,
-                cuct=cuct,
-                gamma=gamma,
-                max_depth=max_depth,
-                lambda1=lambda1,
-                tid=tid,
-                input_cost=input_cost,
-                input_cache=input_cache,
-                output_cost=output_cost,
-                show_inner_pbar=True,
-            )
-            if turns is not None:
-                AT += turns
-                SR += sr
-                processed += 1
+            try:
+                _, turns, sr = run_single_case(
+                    case_id=case_id,
+                    env_factory=env_factory,
+                    enc=enc,
+                    num_MCTS_sims=num_MCTS_sims,
+                    num_models=num_models,
+                    Q_0=Q_0,
+                    cuct=cuct,
+                    gamma=gamma,
+                    max_depth=max_depth,
+                    lambda1=lambda1,
+                    tid=tid,
+                    input_cost=input_cost,
+                    input_cache=input_cache,
+                    output_cost=output_cost,
+                    show_inner_pbar=True,
+                )
+                if turns is not None:
+                    AT += turns
+                    SR += sr
+                    processed += 1
+            except Exception as e:
+                failed += 1
+                logger.exception(f'Case {case_id} failed: {e}')
     else:
         logger.info(f'Starting ThreadPoolExecutor with {num_workers} workers for {len(pending_ids)} cases')
         with ThreadPoolExecutor(max_workers=num_workers) as executor:

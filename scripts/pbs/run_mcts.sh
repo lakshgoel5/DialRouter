@@ -34,7 +34,7 @@ fi
 HF_CACHE="${HF_HOME:-$HOME/.cache/huggingface}"
 
 # ======================== EXPERIMENT CONFIG ========================
-NUM_WORKERS=48
+NUM_WORKERS=60
 TASKS=("jddc" "sharegpt" "meddg")
 
 CACHE_ROOT="${TMPDIR:-/tmp}/vllm_cache_${PBS_JOBID:-$$}"

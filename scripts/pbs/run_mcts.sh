@@ -202,7 +202,7 @@ start_vllm "${VLLM_QWEN4_SIF}" "${JUDGE_GPUS}" "${JUDGE_LOG}" 1 \
   --speculative-config '{"method":"mtp","num_speculative_tokens":3,"index_share_for_mtp_iteration":true}'
 
 JUDGE_PID=$!
-wait_for_server "Qwen4-35B-A3B (judge+user)" 8000 "${JUDGE_PID}" "${JUDGE_LOG}" 1200
+wait_for_server "Qwen4-35B-A3B (judge+user)" 8000 "${JUDGE_PID}" "${JUDGE_LOG}" 1800
 
 # ======================== 2. PHASE 1: QWEN3 POOL ========================
 CUDAGRAPH_CFG='{"cudagraph_capture_sizes": [1, 2, 4, 8, 16, 32]}'

@@ -30,6 +30,14 @@ def setup_seed(seed):
     os.environ["PYTHONHASHSEED"] = str(seed)
 
 
+def _read_existing_mcts_metrics(conv_out, case):
+    conversation = json2dict(conv_out)
+    turns = len(conversation) - 1
+    checkscore = conversation[-2]['reward']
+    sr = checkscore / len(case['checklist'])
+    return turns, sr
+
+
 def run_single_case(
     case_id,
     env_factory,
@@ -42,6 +50,7 @@ def run_single_case(
     max_depth,
     lambda1,
     tid,
+    split='train',
     input_cost=None,
     input_cache=None,
     output_cost=None,
@@ -86,13 +95,14 @@ def run_single_case(
     # Save mcts_out last so its presence guarantees all outputs for case_id are complete
     env.save_dia(f'results/{tid}/realization/dia-{case_id}.pkl')
     env.save_judge(f'results/{tid}/judge/{case_id}.json')
-    dict2json(conversation, f'results/{tid}/train/{case_id}.json')
+    dict2json(conversation, f'results/{tid}/{split}/{case_id}.json')
     dialog_planner.save_mcts(mcts_out)
     return case_id, turns, sr
 
 
 def mcts(
     env_factory,
+    dataset,
     num_cases,
     num_MCTS_sims=10,
     num_models=2,
@@ -102,28 +112,34 @@ def mcts(
     max_depth=3,
     lambda1=0,
     tid=0,
+    split='train',
     num_workers=1,
     input_cost=None,
     input_cache=None,
     output_cost=None,
 ):
-    AT = 0
-    SR = 0
+    AT = 0.0
+    SR = 0.0
     processed = 0
     failed = 0
     enc = tiktoken.get_encoding("cl100k_base") if lambda1 != 0 else None
 
-    pending_ids = [
-        cid for cid in range(num_cases)
-        if not os.path.exists(f'results/{tid}/mcts/{cid}.pkl')
-    ]
-    skipped = num_cases - len(pending_ids)
+    pending_ids = []
+    skipped_ids = []
+    for cid in range(num_cases):
+        mcts_out = f'results/{tid}/mcts/{cid}.pkl'
+        conv_out = f'results/{tid}/{split}/{cid}.json'
+        if os.path.exists(mcts_out) and os.path.exists(conv_out):
+            turns, sr = _read_existing_mcts_metrics(conv_out, dataset[cid])
+            AT += turns
+            SR += sr
+            skipped_ids.append(cid)
+        else:
+            pending_ids.append(cid)
+
+    skipped = len(skipped_ids)
     if skipped > 0:
         logger.info(f'Resuming {tid}: skipping {skipped} completed cases, {len(pending_ids)} remaining')
-
-    if not pending_ids:
-        logger.info(f'All {num_cases} cases already completed for {tid}.')
-        return
 
     if num_workers <= 1:
         for case_id in tqdm(pending_ids):
@@ -140,6 +156,7 @@ def mcts(
                     max_depth=max_depth,
                     lambda1=lambda1,
                     tid=tid,
+                    split=split,
                     input_cost=input_cost,
                     input_cache=input_cache,
                     output_cost=output_cost,
@@ -152,7 +169,7 @@ def mcts(
             except Exception as e:
                 failed += 1
                 logger.exception(f'Case {case_id} failed: {e}')
-    else:
+    elif pending_ids:
         logger.info(f'Starting ThreadPoolExecutor with {num_workers} workers for {len(pending_ids)} cases')
         with ThreadPoolExecutor(max_workers=num_workers) as executor:
             futures = {
@@ -169,6 +186,7 @@ def mcts(
                     max_depth=max_depth,
                     lambda1=lambda1,
                     tid=tid,
+                    split=split,
                     input_cost=input_cost,
                     input_cache=input_cache,
                     output_cost=output_cost,
@@ -185,16 +203,23 @@ def mcts(
                         AT += turns
                         SR += sr
                         processed += 1
-                        pbar.set_postfix(AT=f'{AT / processed:.2f}', SR=f'{SR / processed:.3f}')
+                        done_total = skipped + processed
+                        pbar.set_postfix(AT=f'{AT / done_total:.2f}', SR=f'{SR / done_total:.3f}', fail=failed)
                 except Exception as e:
                     failed += 1
                     logger.exception(f'Case {cid} failed: {e}')
 
-    if processed > 0:
+    total_ok = skipped + processed
+    if total_ok > 0:
         logger.info(
-            f'MCTS ({processed} done, {skipped} skipped, {failed} failed). '
-            f'AT: {AT / processed:.4f}, SR: {SR / processed:.4f}'
+            f'MCTS [{split}] ({processed} done, {skipped} skipped, {failed} failed). '
+            f'AT: {AT / total_ok:.4f}, SR: {SR / total_ok:.4f}'
         )
+        with open(f'results/{tid}/summary.done', 'w', encoding='utf-8') as f:
+            f.write(
+                f'split={split} ok={total_ok} failed={failed} '
+                f'AT={AT / total_ok:.4f} SR={SR / total_ok:.4f}\n'
+            )
 
 
 if __name__ == "__main__":
@@ -214,6 +239,7 @@ if __name__ == "__main__":
     args.add_argument('--user_max_tokens', type=int, default=2048)
     args.add_argument('--user_reasoning_effort', type=str, default='low', choices=['default', 'off', 'none', 'low', 'high', 'xhigh'])
     args.add_argument('--task', type=str, default='sharegpt', choices=['meddg', 'jddc', 'sharegpt'])
+    args.add_argument('--split', type=str, default='train', choices=['train', 'test'])
     args.add_argument('--num_MCTS_sims', type=int, default=10)
     args.add_argument('--Q_0', type=float, default=0.25)
     args.add_argument('--cuct', type=float, default=2)
@@ -234,7 +260,7 @@ if __name__ == "__main__":
         tid = datetime.now().strftime("%Y%m%d%H%M%S")
         tid = f'{args.system_set}-{args.task}-{tid}'
     os.makedirs('results', exist_ok=True)
-    os.makedirs(f'results/{tid}/train', exist_ok=True)
+    os.makedirs(f'results/{tid}/{args.split}', exist_ok=True)
     os.makedirs(f'results/{tid}/realization', exist_ok=True)
     os.makedirs(f'results/{tid}/mcts', exist_ok=True)
     os.makedirs(f'results/{tid}/judge', exist_ok=True)
@@ -264,12 +290,12 @@ if __name__ == "__main__":
     user_model = args.user_model or args.eval_model
     user_extra_body = build_user_extra_body(args.user_reasoning_effort)
 
-    trainset = read_json(f'data/{args.task}_train.jsonl')
-    traintask = create_task(trainset, args.task)
+    dataset = read_json(f'data/{args.task}_{args.split}.jsonl')
+    task_obj = create_task(dataset, args.task)
 
     def make_env():
         return Env(
-            task=traintask,
+            task=task_obj,
             user_client=user_client,
             user_model=user_model,
             eval_client=eval_client,
@@ -287,10 +313,11 @@ if __name__ == "__main__":
             user_extra_body=user_extra_body,
         )
 
-    num_cases = min(len(traintask.dataset), args.max_cases) if args.max_cases is not None else len(traintask.dataset)
+    num_cases = min(len(task_obj.dataset), args.max_cases) if args.max_cases is not None else len(task_obj.dataset)
 
     mcts(
         env_factory=make_env,
+        dataset=dataset,
         num_cases=num_cases,
         num_MCTS_sims=args.num_MCTS_sims,
         num_models=len(pool['model']),
@@ -300,6 +327,7 @@ if __name__ == "__main__":
         max_depth=args.max_depth,
         lambda1=args.lambda1,
         tid=tid,
+        split=args.split,
         num_workers=args.num_workers,
         input_cost=pool.get('input_cost'),
         input_cache=pool.get('input_cache'),

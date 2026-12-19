@@ -9,6 +9,14 @@
 #   qsub -q <queue> -P <project> -m bea -M <email> \
 #     -v MODELS_DIR=/path/to/models,APPTAINER_DIR=/path/to/apptainer-images \
 #     scripts/pbs/run_mcts.sh
+#
+# Optional qsub -v overrides:
+#   SPLIT=train|test              Dataset split (default: train)
+#   RUN_ID_SUFFIX=...             Suffix for results/{pool}-{task}-{suffix} (default: qwen4 or qwen4-mcts-test)
+#   ONLY_POOL=qwen3|llama3        Optional: run only one pool
+#   ONLY_TASK=jddc|sharegpt|meddg Optional: run only one task
+#   MAX_CASES=100                 Optional: cap cases per task
+#   NUM_WORKERS=60                Concurrent worker threads
 
 set -euo pipefail
 
@@ -34,8 +42,29 @@ fi
 HF_CACHE="${HF_HOME:-$HOME/.cache/huggingface}"
 
 # ======================== EXPERIMENT CONFIG ========================
-NUM_WORKERS=60
-TASKS=("jddc" "sharegpt" "meddg")
+NUM_WORKERS="${NUM_WORKERS:-60}"
+SPLIT="${SPLIT:-train}"
+if [ -n "${RUN_ID_SUFFIX:-}" ]; then
+  :
+elif [ "${SPLIT}" = "test" ]; then
+  RUN_ID_SUFFIX="qwen4-mcts-test"
+else
+  RUN_ID_SUFFIX="qwen4"
+fi
+ONLY_POOL="${ONLY_POOL:-}"
+ONLY_TASK="${ONLY_TASK:-}"
+MAX_CASES="${MAX_CASES:-}"
+
+if [ -n "${ONLY_TASK}" ]; then
+  TASKS=("${ONLY_TASK}")
+else
+  TASKS=("jddc" "sharegpt" "meddg")
+fi
+
+EXTRA_MCTS_ARGS=(--split "${SPLIT}")
+if [ -n "${MAX_CASES}" ]; then
+  EXTRA_MCTS_ARGS+=(--max_cases "${MAX_CASES}")
+fi
 
 CACHE_ROOT="${TMPDIR:-/tmp}/vllm_cache_${PBS_JOBID:-$$}"
 VLLM_LOG_DIR="${DIAL_ROUTER_DIR}/logs/vllm_${PBS_JOBID:-$$}"
@@ -95,12 +124,18 @@ stop_candidates() {
 
 pool_has_pending() {
   local pool="$1"
+  if [ -n "${ONLY_POOL}" ] && [ "${ONLY_POOL}" != "${pool}" ]; then
+    return 1
+  fi
   for task in "${TASKS[@]}"; do
     local total
-    total=$(wc -l < "data/${task}_train.jsonl")
+    total=$(wc -l < "data/${task}_${SPLIT}.jsonl")
+    if [ -n "${MAX_CASES}" ] && [ "${MAX_CASES}" -lt "${total}" ]; then
+      total="${MAX_CASES}"
+    fi
     local done_cnt=0
-    if [ -d "results/${pool}-${task}-qwen4/mcts" ]; then
-      done_cnt=$(find "results/${pool}-${task}-qwen4/mcts" -maxdepth 1 -name '*.pkl' | wc -l)
+    if [ -d "results/${pool}-${task}-${RUN_ID_SUFFIX}/mcts" ]; then
+      done_cnt=$(find "results/${pool}-${task}-${RUN_ID_SUFFIX}/mcts" -maxdepth 1 -name '*.pkl' | wc -l)
     fi
     if [ "${done_cnt}" -lt "${total}" ]; then
       return 0
@@ -240,8 +275,8 @@ if pool_has_pending "qwen3"; then
   wait_for_server "Qwen3-14B" 8004 "${CAND_PIDS[-1]}" "${Q14_LOG}"
 
   for TASK in "${TASKS[@]}"; do
-    RUN_ID="qwen3-${TASK}-qwen4"
-    echo "[$(date)] >>> Running MCTS: system_set=qwen3, task=${TASK}, run_id=${RUN_ID}"
+    RUN_ID="qwen3-${TASK}-${RUN_ID_SUFFIX}"
+    echo "[$(date)] >>> Running MCTS: system_set=qwen3, task=${TASK}, split=${SPLIT}, run_id=${RUN_ID}"
     .venv/bin/python src/run_mcts.py \
       --system_set qwen3 \
       --task "${TASK}" \
@@ -251,7 +286,8 @@ if pool_has_pending "qwen3"; then
       --user_reasoning_effort low \
       --user_max_tokens 4096 \
       --run_id "${RUN_ID}" \
-      --num_workers "${NUM_WORKERS}"
+      --num_workers "${NUM_WORKERS}" \
+      ${EXTRA_MCTS_ARGS[@]+"${EXTRA_MCTS_ARGS[@]}"}
   done
 
   stop_candidates
@@ -293,8 +329,8 @@ if pool_has_pending "llama3"; then
   wait_for_server "Llama-3.1-8B" 8007 "${CAND_PIDS[-1]}" "${L8_LOG}"
 
   for TASK in "${TASKS[@]}"; do
-    RUN_ID="llama3-${TASK}-qwen4"
-    echo "[$(date)] >>> Running MCTS: system_set=llama3, task=${TASK}, run_id=${RUN_ID}"
+    RUN_ID="llama3-${TASK}-${RUN_ID_SUFFIX}"
+    echo "[$(date)] >>> Running MCTS: system_set=llama3, task=${TASK}, split=${SPLIT}, run_id=${RUN_ID}"
     .venv/bin/python src/run_mcts.py \
       --system_set llama3 \
       --task "${TASK}" \
@@ -304,7 +340,8 @@ if pool_has_pending "llama3"; then
       --user_reasoning_effort low \
       --user_max_tokens 4096 \
       --run_id "${RUN_ID}" \
-      --num_workers "${NUM_WORKERS}"
+      --num_workers "${NUM_WORKERS}" \
+      ${EXTRA_MCTS_ARGS[@]+"${EXTRA_MCTS_ARGS[@]}"}
   done
 
   stop_candidates

@@ -379,6 +379,7 @@ if __name__ == "__main__":
     args.add_argument('--user_reasoning_effort', type=str, default='low', choices=['default', 'off', 'none', 'low', 'high', 'xhigh'])
     args.add_argument('--task', type=str, default='sharegpt', choices=['meddg', 'jddc', 'sharegpt'])
     args.add_argument('--encoder_path', type=str, default=os.getenv('ENCODER_MODEL', 'Qwen/Qwen2.5-0.5B'))
+    args.add_argument('--encoder_dtype', type=str, default='float32', choices=['float32', 'bfloat16'])
     args.add_argument('--emb_model', type=str, default=os.getenv('BGE_M3_MODEL', 'BAAI/bge-m3'))
     args.add_argument('--learning_rate', type=float, default=1e-5)
     args.add_argument("--max_seq_length", type=int, default=1408)
@@ -453,11 +454,12 @@ if __name__ == "__main__":
         )
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    logger.info(f'Loading router encoder from {args.encoder_path} onto {device}')
+    encoder_dtype = torch.float32 if args.encoder_dtype == 'float32' else torch.bfloat16
+    logger.info(f'Loading router encoder from {args.encoder_path} onto {device} (dtype={args.encoder_dtype})')
     tokenizer = AutoTokenizer.from_pretrained(args.encoder_path)
     encoder_model = AutoModelForCausalLM.from_pretrained(
         args.encoder_path,
-        torch_dtype=torch.bfloat16,
+        torch_dtype=encoder_dtype,
     )
     router = ConvoRouter(
         encoder=encoder_model,

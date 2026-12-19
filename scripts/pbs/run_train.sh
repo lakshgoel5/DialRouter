@@ -20,6 +20,7 @@
 #
 # Optional qsub -v overrides:
 #   ENCODER_MODEL=/path/to/Qwen2.5-0.5B   Router backbone path (auto-detected under MODELS_DIR)
+#   ENCODER_DTYPE=float32|bfloat16        Router weight dtype (default: float32)
 #   BGE_M3_MODEL=/path/to/bge-m3          BGE-M3 path (auto-detected under models/ or MODELS_DIR)
 #   NUM_WORKERS=60                        Concurrent eval worker threads
 #   NUM_EPOCHS=15                         Training/eval epochs (paper default: 15)
@@ -106,6 +107,7 @@ fi
 # ======================== EXPERIMENT CONFIG ========================
 NUM_WORKERS="${NUM_WORKERS:-60}"
 NUM_EPOCHS="${NUM_EPOCHS:-15}"
+ENCODER_DTYPE="${ENCODER_DTYPE:-float32}"
 RUN_ID_SUFFIX="${RUN_ID_SUFFIX:-qwen4-train}"
 ONLY_POOL="${ONLY_POOL:-}"
 ONLY_TASK="${ONLY_TASK:-}"
@@ -117,7 +119,7 @@ else
   TASKS=("jddc" "sharegpt" "meddg")
 fi
 
-EXTRA_TRAIN_ARGS=()
+EXTRA_TRAIN_ARGS=(--encoder_dtype "${ENCODER_DTYPE}")
 if [ -n "${MAX_TEST_CASES}" ]; then
   EXTRA_TRAIN_ARGS+=(--max_test_cases "${MAX_TEST_CASES}")
 fi

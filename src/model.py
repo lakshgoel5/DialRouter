@@ -8,14 +8,15 @@ class TextEncoder(nn.Module):
         self.encoder = encoder
     
     def forward(self, text):
-        outputs = self.encoder.model(
-            input_ids=text['input_ids'],
-            attention_mask=text['attention_mask'],
-            output_hidden_states=False,
-            return_dict=True
-        )
-        hidden_states = outputs.last_hidden_state
-        embeddings = hidden_states.mean(dim=1)
+        with torch.amp.autocast('cuda', dtype=torch.bfloat16, enabled=text['input_ids'].is_cuda):
+            outputs = self.encoder.model(
+                input_ids=text['input_ids'],
+                attention_mask=text['attention_mask'],
+                output_hidden_states=False,
+                return_dict=True
+            )
+            hidden_states = outputs.last_hidden_state
+            embeddings = hidden_states.mean(dim=1)
         return embeddings
 
 

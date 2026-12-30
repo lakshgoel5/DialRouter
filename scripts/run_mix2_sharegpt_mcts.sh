@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
 # 3-GPU single-node runner for 2-model (Llama-3.2-1B + Qwen3-4B) cost-aware ShareGPT MCTS
-# using Qwen4-35B-A3B (thinking OFF, VLLM_BATCH_INVARIANT=1, no speculative decoding).
+# using Qwen3-32B (dense standard attention, thinking OFF, VLLM_BATCH_INVARIANT=1 on ALL 3 servers).
 #
 # GPU layout (3 x A100-80GB):
-#   GPUs 0,1 : Qwen4-35B-A3B (Judge + User Simulator, TP=2, port 8000)
-#   GPU 2    : Llama-3.2-1B-Instruct (port 8005) + Qwen3-4B (port 8002)
+#   GPUs 0,1 : Qwen3-32B (Judge + User Simulator, TP=2, port 8000, VLLM_BATCH_INVARIANT=1)
+#   GPU 2    : Llama-3.2-1B-Instruct (port 8005) + Qwen3-4B (port 8002), both VLLM_BATCH_INVARIANT=1
 #
 # Usage (from baselines/dial_router/):
-#   export MODELS_DIR=/path/to/models
+#   export MODELS_DIR=/flash/cse/phd/csz268029/models
 #   export APPTAINER_DIR=/path/to/apptainer-images
-#   bash scripts/run_mix2_sharegpt_mcts.sh
+#   nohup bash scripts/run_mix2_sharegpt_mcts.sh > logs/mix2_sharegpt_mcts.log 2>&1 &
 #
 # Optional env overrides:
 #   LAMBDAS="-0.001 -0.005 -0.015"     Space-separated lambda1 values to sweep
@@ -18,7 +18,9 @@
 #   SKIP_FULL=0                        Set to 1 to stop after pilot sweep
 #   NUM_WORKERS=40                     Concurrent MCTS worker threads
 #   ATTENTION_BACKEND=""               Optional: e.g. TRITON_ATTN if FLASH_ATTN errors with batch invariance
-#   RUN_TAG="qwen4_det"                Tag included in run_id: mix2-sharegpt-{RUN_TAG}-l{tag}
+#   JUDGE_BATCH_INVARIANT=1            1 for Qwen3-32B (standard attention); set 0 for GDN_ATTN models (Qwen4/Qwen3-Next)
+#   CAND_BATCH_INVARIANT=1             1 for Llama3-1B + Qwen3-4B (standard attention, fully supported)
+#   RUN_TAG="qwen3_32b_det"            Tag included in run_id: mix2-sharegpt-{RUN_TAG}-l{tag}
 #   BUILD_AND_AUDIT=1                  Run build_search_data.py + build_emb.py + audit_trainability.py after each full run
 
 set -euo pipefail
@@ -40,11 +42,11 @@ fi
 
 : "${MODELS_DIR:?Set MODELS_DIR to your local models directory}"
 if [ -n "${APPTAINER_DIR:-}" ]; then
-  VLLM_QWEN4_SIF="${VLLM_QWEN4_SIF:-${APPTAINER_DIR}/vllm_qwen4.sif}"
   VLLM_CAND_SIF="${VLLM_CAND_SIF:-${APPTAINER_DIR}/vllm_v0.34.0.sif}"
+  VLLM_JUDGE_SIF="${VLLM_JUDGE_SIF:-${VLLM_CAND_SIF}}"
 fi
-: "${VLLM_QWEN4_SIF:?Set APPTAINER_DIR or VLLM_QWEN4_SIF}"
 : "${VLLM_CAND_SIF:?Set APPTAINER_DIR or VLLM_CAND_SIF}"
+VLLM_JUDGE_SIF="${VLLM_JUDGE_SIF:-${VLLM_CAND_SIF}}"
 
 HF_CACHE="${HF_HOME:-$HOME/.cache/huggingface}"
 export TIKTOKEN_CACHE_DIR="${TIKTOKEN_CACHE_DIR:-${DIAL_ROUTER_DIR}/models/tiktoken_cache}"
@@ -57,7 +59,10 @@ FULL_CASES="${FULL_CASES:-750}"
 SKIP_FULL="${SKIP_FULL:-0}"
 NUM_WORKERS="${NUM_WORKERS:-40}"
 ATTENTION_BACKEND="${ATTENTION_BACKEND:-}"
-RUN_TAG="${RUN_TAG:-qwen4_det}"
+JUDGE_BATCH_INVARIANT="${JUDGE_BATCH_INVARIANT:-1}"
+CAND_BATCH_INVARIANT="${CAND_BATCH_INVARIANT:-1}"
+JUDGE_RUST_FE="${JUDGE_RUST_FE:-0}"
+RUN_TAG="${RUN_TAG:-qwen3_32b_det}"
 BUILD_AND_AUDIT="${BUILD_AND_AUDIT:-1}"
 
 JOB_TAG="${PBS_JOBID:-$$}"
@@ -66,7 +71,7 @@ VLLM_LOG_DIR="${DIAL_ROUTER_DIR}/logs/vllm_mix2_${JOB_TAG}"
 mkdir -p "${CACHE_ROOT}/vllm" "${CACHE_ROOT}/triton" "${VLLM_LOG_DIR}" logs results
 
 # ======================== MODEL PATHS & URLS ========================
-export EVAL_MODEL="${MODELS_DIR}/Qwen4-35B-A3B"
+export EVAL_MODEL="${EVAL_MODEL:-${MODELS_DIR}/Qwen3-32B}"
 export EVAL_BASE_URL="http://127.0.0.1:8000/v1"
 export USER_BASE_URL="http://127.0.0.1:8000/v1"
 
@@ -90,7 +95,7 @@ if [ "${#GPU_ARR[@]}" -lt 3 ]; then
 fi
 JUDGE_GPUS="${GPU_ARR[0]},${GPU_ARR[1]}"
 CAND_GPU="${GPU_ARR[2]}"
-echo "[$(date)] GPU mapping -> Judge/User (Qwen4-35B): ${JUDGE_GPUS} | Candidates (Llama3-1B + Qwen3-4B): ${CAND_GPU}"
+echo "[$(date)] GPU mapping -> Judge/User (${EVAL_MODEL}): ${JUDGE_GPUS} | Candidates (Llama3-1B + Qwen3-4B): ${CAND_GPU}"
 
 # ======================== SERVER LIFECYCLE ========================
 SERVER_PIDS=()
@@ -140,13 +145,17 @@ start_vllm() {
   local gpus="$2"
   local log_file="$3"
   local rust_fe="$4"
-  shift 4
-  local extra_env=(--env VLLM_BATCH_INVARIANT=1)
+  local batch_inv="$5"
+  shift 5
+  local extra_env=()
+  if [ "${batch_inv}" = "1" ]; then
+    extra_env+=(--env VLLM_BATCH_INVARIANT=1)
+  fi
   if [ "${rust_fe}" = "1" ]; then
     extra_env+=(--env VLLM_USE_RUST_FRONTEND=1)
   fi
   local extra_args=()
-  if [ -n "${ATTENTION_BACKEND}" ]; then
+  if [ -n "${ATTENTION_BACKEND}" ] && [ "${batch_inv}" = "1" ]; then
     extra_args+=(--attention-config.backend "${ATTENTION_BACKEND}")
   fi
   CUDA_VISIBLE_DEVICES="${gpus}" apptainer exec --nv \
@@ -157,15 +166,15 @@ start_vllm() {
     --env VLLM_CACHE_ROOT="${CACHE_ROOT}/vllm" \
     --env TRITON_CACHE_DIR="${CACHE_ROOT}/triton" \
     --env VLLM_ENGINE_READY_TIMEOUT_S=1800 \
-    "${extra_env[@]}" \
+    ${extra_env[@]+"${extra_env[@]}"} \
     "${sif}" \
-    vllm serve "$@" "${extra_args[@]}" >"${log_file}" 2>&1 &
+    vllm serve "$@" ${extra_args[@]+"${extra_args[@]}"} >"${log_file}" 2>&1 &
 }
 
-# ======================== 1. START BATCH-INVARIANT VLLM SERVERS ========================
-# Note: NO --speculative-config and NO --reasoning-parser on Qwen4 (pure non-thinking + batch invariant)
-JUDGE_LOG="${VLLM_LOG_DIR}/qwen4_judge.log"
-start_vllm "${VLLM_QWEN4_SIF}" "${JUDGE_GPUS}" "${JUDGE_LOG}" 1 \
+# ======================== 1. START VLLM SERVERS ========================
+# Qwen3-32B uses pure standard Transformer attention -> 100% supports VLLM_BATCH_INVARIANT=1!
+JUDGE_LOG="${VLLM_LOG_DIR}/judge.log"
+start_vllm "${VLLM_JUDGE_SIF}" "${JUDGE_GPUS}" "${JUDGE_LOG}" "${JUDGE_RUST_FE}" "${JUDGE_BATCH_INVARIANT}" \
   "${EVAL_MODEL}" \
   --host 127.0.0.1 \
   --port 8000 \
@@ -177,22 +186,22 @@ start_vllm "${VLLM_QWEN4_SIF}" "${JUDGE_GPUS}" "${JUDGE_LOG}" 1 \
   --enable-prefix-caching \
   --default-chat-template-kwargs '{"enable_thinking": false}'
 SERVER_PIDS+=($!)
-wait_for_server "Qwen4-35B-A3B (batch-invariant, non-thinking)" 8000 "${SERVER_PIDS[-1]}" "${JUDGE_LOG}" 1800
+wait_for_server "Judge+User ($(basename "${EVAL_MODEL}"), batch_inv=${JUDGE_BATCH_INVARIANT}, non-thinking)" 8000 "${SERVER_PIDS[-1]}" "${JUDGE_LOG}" 1800
 
 CUDAGRAPH_CFG='{"cudagraph_capture_sizes": [1, 2, 4, 8, 16, 32]}'
 
 L1_LOG="${VLLM_LOG_DIR}/llama3_1b.log"
-start_vllm "${VLLM_CAND_SIF}" "${CAND_GPU}" "${L1_LOG}" 0 \
+start_vllm "${VLLM_CAND_SIF}" "${CAND_GPU}" "${L1_LOG}" 0 "${CAND_BATCH_INVARIANT}" \
   "${LLAMA3_1B_MODEL}" \
   --host 127.0.0.1 --port 8005 --dtype bfloat16 \
   --gpu-memory-utilization 0.25 --kv-cache-memory-bytes 12G --max-model-len 12288 \
   --compilation-config "${CUDAGRAPH_CFG}" \
   --enable-prefix-caching
 SERVER_PIDS+=($!)
-wait_for_server "Llama-3.2-1B-Instruct (batch-invariant)" 8005 "${SERVER_PIDS[-1]}" "${L1_LOG}"
+wait_for_server "Llama-3.2-1B-Instruct (batch_inv=${CAND_BATCH_INVARIANT})" 8005 "${SERVER_PIDS[-1]}" "${L1_LOG}"
 
 Q4_LOG="${VLLM_LOG_DIR}/qwen3_4b.log"
-start_vllm "${VLLM_CAND_SIF}" "${CAND_GPU}" "${Q4_LOG}" 0 \
+start_vllm "${VLLM_CAND_SIF}" "${CAND_GPU}" "${Q4_LOG}" 0 "${CAND_BATCH_INVARIANT}" \
   "${QWEN3_4B_MODEL}" \
   --host 127.0.0.1 --port 8002 --dtype bfloat16 --trust-remote-code \
   --gpu-memory-utilization 0.45 --kv-cache-memory-bytes 20G --max-model-len 12288 \
@@ -200,7 +209,7 @@ start_vllm "${VLLM_CAND_SIF}" "${CAND_GPU}" "${Q4_LOG}" 0 \
   --enable-prefix-caching \
   --default-chat-template-kwargs '{"enable_thinking": false}'
 SERVER_PIDS+=($!)
-wait_for_server "Qwen3-4B (batch-invariant)" 8002 "${SERVER_PIDS[-1]}" "${Q4_LOG}"
+wait_for_server "Qwen3-4B (batch_inv=${CAND_BATCH_INVARIANT})" 8002 "${SERVER_PIDS[-1]}" "${Q4_LOG}"
 
 # ======================== 2. VERIFY BATCH INVARIANCE ========================
 echo "[$(date)] === Verifying VLLM_BATCH_INVARIANT=1 (solo vs 16-way concurrent batch) ==="
@@ -210,7 +219,7 @@ from concurrent.futures import ThreadPoolExecutor
 from openai import OpenAI
 
 checks = [
-    ("Qwen4-35B-A3B", os.environ["EVAL_BASE_URL"], os.environ["EVAL_MODEL"], {"chat_template_kwargs": {"enable_thinking": False}}),
+    ("Judge+User",    os.environ["EVAL_BASE_URL"], os.environ["EVAL_MODEL"], {"chat_template_kwargs": {"enable_thinking": False}}),
     ("Qwen3-4B",      os.environ["QWEN3_4B_BASE_URL"], os.environ["QWEN3_4B_MODEL"], {"chat_template_kwargs": {"enable_thinking": False}}),
     ("Llama-3.2-1B",  os.environ["LLAMA3_1B_BASE_URL"], os.environ["LLAMA3_1B_MODEL"], None),
 ]

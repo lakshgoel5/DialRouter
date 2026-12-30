@@ -122,6 +122,10 @@ def mcts(
     SR = 0.0
     processed = 0
     failed = 0
+    if lambda1 != 0 and not os.environ.get("TIKTOKEN_CACHE_DIR"):
+        local_tt_cache = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "models", "tiktoken_cache")
+        if os.path.isdir(local_tt_cache):
+            os.environ["TIKTOKEN_CACHE_DIR"] = local_tt_cache
     enc = tiktoken.get_encoding("cl100k_base") if lambda1 != 0 else None
 
     pending_ids = []

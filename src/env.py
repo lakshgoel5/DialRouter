@@ -1,5 +1,6 @@
 import ast
 import json
+import random
 import time
 import openai
 import pickle
@@ -24,7 +25,11 @@ def query(
 ):
     last_err = None
     trunc_attempts = 0
-    for attempt in range(1, max_retries + 1):
+    rl_attempts = 0
+    max_rl_retries = 8
+    attempt = 0
+    while attempt < max_retries:
+        attempt += 1
         cur_temp = temperature
         cur_max_tokens = max_tokens
         if trunc_attempts == 1:
@@ -71,7 +76,25 @@ def query(
         except Exception as e:
             last_err = e
             logger.error(e)
-            if attempt < max_retries:
+            is_transient = isinstance(
+                e,
+                (
+                    openai.RateLimitError,
+                    openai.APITimeoutError,
+                    openai.APIConnectionError,
+                    openai.InternalServerError,
+                ),
+            ) or "429" in str(e)
+            if is_transient and rl_attempts < max_rl_retries:
+                backoff = min(60.0, 4.0 * (2 ** rl_attempts)) + random.uniform(0.0, 2.0)
+                rl_attempts += 1
+                attempt -= 1  # don't burn normal retry budget on transient 429/5xx
+                logger.warning(
+                    f"[{model}] Transient/rate-limit error ({rl_attempts}/{max_rl_retries}); "
+                    f"backing off {backoff:.1f}s"
+                )
+                time.sleep(backoff)
+            elif attempt < max_retries:
                 time.sleep(5)
 
     raise RuntimeError(

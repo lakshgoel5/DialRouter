@@ -78,6 +78,18 @@ MODEL_LIST = {
         "input_cache": [0.001, 0.003, 0.008],
         "output_cost": [0.03, 0.09, 0.24],
     },
+    "mix2": {
+        "type": ["llama3_1b", "qwen3_4b"],
+        "model": [
+            os.getenv("LLAMA3_1B_MODEL", "meta-llama/Llama-3.2-1B-Instruct"),
+            os.getenv("QWEN3_4B_MODEL", "Qwen/Qwen3-4B"),
+        ],
+        "extra_body": [None, NON_THINKING_EXTRA_BODY],
+        # Relative per-1M-token costs (4x ratio; active when lambda1 < 0)
+        "input_cost": [0.01, 0.04],
+        "input_cache": [0.001, 0.004],
+        "output_cost": [0.03, 0.12],
+    },
 }
 
 
